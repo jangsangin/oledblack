@@ -1,6 +1,6 @@
 id=oledblack_screen
 name=OledBlack 화면 보정
-version=1.0
-versionCode=1
+version=1.1
+versionCode=2
 author=LeSeraphim
 description=검정에 가까운 색을 화면 전체에서 완전 검정(#000000)으로 내려 OLED 소자를 끕니다. 앱에는 아무것도 넣지 않습니다.
