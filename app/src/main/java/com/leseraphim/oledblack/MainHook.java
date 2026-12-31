@@ -4,9 +4,12 @@ import android.graphics.BlendMode;
 import android.graphics.BlendModeColorFilter;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
+import android.graphics.SweepGradient;
 
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
@@ -48,10 +51,16 @@ public class MainHook implements IXposedHookLoadPackage {
         try {
             Class<?> canvas = XposedHelpers.findClass("android.graphics.BaseRecordingCanvas", null);
             int count = 0;
-            for (String name : new String[]{"drawRect", "drawRoundRect", "drawPath", "drawPaint"}) {
+            for (String name : new String[]{
+                    "drawRect", "drawRoundRect", "drawDoubleRoundRect", "drawPath", "drawPaint",
+                    "drawCircle", "drawOval", "drawArc"}) {
                 count += XposedBridge.hookAllMethods(canvas, name, PAINT_HOOK).size();
             }
             count += XposedBridge.hookAllMethods(canvas, "drawColor", COLOR_HOOK).size();
+            for (Class<?> gradient : new Class<?>[]{
+                    LinearGradient.class, RadialGradient.class, SweepGradient.class}) {
+                count += XposedBridge.hookAllConstructors(gradient, GRADIENT_HOOK).size();
+            }
             deoptimizeCallers();
             XposedBridge.log(TAG + lpparam.packageName + " 적용, 후킹 " + count + "개");
         } catch (Throwable t) {
@@ -91,9 +100,29 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     };
 
+    /** 배경색에서 투명으로 사라지는 효과도 완전 검정 배경과 이어지도록 색 지점을 맞춘다. */
+    private static final XC_MethodHook GRADIENT_HOOK = new XC_MethodHook() {
+        @Override
+        protected void beforeHookedMethod(MethodHookParam param) {
+            for (int i = 0; i < param.args.length; i++) {
+                Object arg = param.args[i];
+                if (arg instanceof int[]) {
+                    int[] colors = ((int[]) arg).clone();
+                    for (int j = 0; j < colors.length; j++) {
+                        if (BlackRule.matches(colors[j])) colors[j] = BlackRule.blacken(colors[j]);
+                    }
+                    param.args[i] = colors;
+                } else if (arg instanceof Integer) {
+                    int color = (Integer) arg;
+                    if (BlackRule.matches(color)) param.args[i] = BlackRule.blacken(color);
+                }
+            }
+        }
+    };
+
     /** 바꿔야 하면 검정 Paint를, 아니면 null을 돌려준다. */
     private static Paint toBlack(Paint paint) {
-        if (paint == null || paint.getStyle() == Paint.Style.STROKE) return null;
+        if (paint == null) return null;
 
         ColorFilter filter = paint.getColorFilter();
         int result;
@@ -107,7 +136,7 @@ public class MainHook implements IXposedHookLoadPackage {
             if (!BlackRule.matches(tint)) return null;
             result = BlackRule.blackWithAlpha(tint >>> 24, paint.getAlpha());
         }
-        // 그라데이션·이미지 채우기와 특수 합성은 건드리지 않는다.
+        // 이미지·그라데이션 채우기와, 아래 색과 섞여 계산되는 합성은 건드리지 않는다.
         if (paint.getShader() != null || !isPlainMode(paint.getBlendMode())) return null;
 
         Paint copy = SCRATCH.get();
@@ -134,10 +163,19 @@ public class MainHook implements IXposedHookLoadPackage {
         return 0;
     }
 
+    /** 칠하는 색이 그대로 결과에 나오는 합성 방식인지 확인한다. */
     private static boolean isPlainMode(Object mode) {
-        return mode == null
-                || mode == BlendMode.SRC_OVER || mode == BlendMode.SRC
-                || mode == PorterDuff.Mode.SRC_OVER || mode == PorterDuff.Mode.SRC;
+        if (mode == null) return true;
+        if (mode instanceof BlendMode) {
+            switch ((BlendMode) mode) {
+                case SRC: case SRC_OVER: case SRC_ATOP: case SRC_IN: case SRC_OUT:
+                case DST_OVER: case DST_ATOP:
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        return mode == PorterDuff.Mode.SRC_OVER || mode == PorterDuff.Mode.SRC;
     }
 
     /** 미리 컴파일된 호출부에 그리기 함수가 합쳐져 후킹을 비켜가는 경우를 막는다. (LSPosed 전용 기능) */
