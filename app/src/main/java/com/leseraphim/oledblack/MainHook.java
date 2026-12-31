@@ -13,12 +13,11 @@ import android.graphics.SweepGradient;
 
 import java.lang.reflect.Member;
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.HashSet;
-import java.util.Set;
 
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XC_MethodHook;
+import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import de.robv.android.xposed.callbacks.XC_LoadPackage;
@@ -32,21 +31,19 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage;
 public class MainHook implements IXposedHookLoadPackage {
     private static final String TAG = "OledBlack: ";
 
-    /** 문제가 생기면 영향이 큰 프로세스는 범위에 체크돼 있어도 건너뛴다. */
-    private static final Set<String> EXCLUDED = new HashSet<>(Arrays.asList(
-            "android", "system", "system_server",
-            "com.android.systemui",
-            "com.android.launcher", "com.oppo.launcher", "net.oneplus.launcher"));
-
-    private static boolean installed;
+    /** 프로세스마다 처음 불러온 앱(프로세스의 주인)을 기준으로 한 번만 판단한다. */
+    private static boolean decided;
 
     /** 앱의 Paint를 직접 고치지 않고, 복사본의 색만 바꿔 넘긴다. */
     private static final ThreadLocal<Paint> SCRATCH = ThreadLocal.withInitial(Paint::new);
 
     @Override
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lpparam) {
-        if (installed || isExcluded(lpparam.packageName) || isExcluded(lpparam.processName)) return;
-        installed = true;
+        if (decided) return;
+        decided = true;
+        if (Config.isExcluded(lpparam.packageName) || Config.isExcluded(lpparam.processName)
+                || Config.PACKAGE.equals(lpparam.packageName)
+                || !isSelected(lpparam.packageName)) return;
 
         try {
             Class<?> canvas = XposedHelpers.findClass("android.graphics.BaseRecordingCanvas", null);
@@ -69,10 +66,18 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     }
 
-    private static boolean isExcluded(String name) {
-        if (name == null) return false;
-        int colon = name.indexOf(':');
-        return EXCLUDED.contains(colon < 0 ? name : name.substring(0, colon));
+    /** 설정을 읽지 못하면 기본값(모든 앱 적용)을 쓴다. */
+    private static boolean isSelected(String packageName) {
+        try {
+            XSharedPreferences prefs = new XSharedPreferences(Config.PACKAGE, Config.PREFS);
+            return prefs.getBoolean(Config.KEY_ENABLED, true) && Config.isOn(
+                    prefs.getBoolean(Config.KEY_DEFAULT_ON, true),
+                    prefs.getStringSet(Config.KEY_EXCEPTIONS, new HashSet<>()),
+                    packageName);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "설정을 읽지 못해 기본값으로 적용: " + t);
+            return true;
+        }
     }
 
     private static final XC_MethodHook PAINT_HOOK = new XC_MethodHook() {
