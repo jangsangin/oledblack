@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">OledBlack</string>
+    <string name="xposed_desc">검정에 가까운 단색 배경을 OLED 소자가 꺼지는 완전 검정(#000000)으로 바꿉니다. 제작: LeSeraphim</string>
+</resources>
